@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { Youtube, LogOut, RefreshCw, Users, Loader2 } from "lucide-react";
+import { Youtube, LogOut, RefreshCw, Users, Loader2, AlertTriangle } from "lucide-react";
 import { DASHBOARD } from "@/constants/testIds";
 import { yt, fmtNum, fmtFull } from "@/lib/youtube";
 import { ConnectScreen } from "@/components/youtube/ConnectScreen";
@@ -37,6 +37,25 @@ const LoadingState = () => (
   </div>
 );
 
+const ErrorState = ({ message, onRetry }) => (
+  <div data-testid="yt-error-state" className="relative z-10 flex min-h-[70vh] flex-col items-center justify-center gap-4 px-6 text-center">
+    <div className="flex h-12 w-12 items-center justify-center rounded-full border border-red-500/30 bg-red-500/10">
+      <AlertTriangle className="h-5 w-5 text-red-400" />
+    </div>
+    <div className="space-y-1">
+      <p className="font-display text-lg font-bold text-white">Something went wrong</p>
+      <p className="max-w-sm text-sm text-white/55">{message}</p>
+    </div>
+    <button
+      data-testid="yt-error-retry"
+      onClick={onRetry}
+      className="flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 font-display text-sm font-semibold text-white transition-colors duration-200 hover:bg-[hsl(0_100%_42%)]"
+    >
+      <RefreshCw className="h-4 w-4" /> Try again
+    </button>
+  </div>
+);
+
 export default function Dashboard() {
   const [config, setConfig] = useState(null);
   const [status, setStatus] = useState(null);
@@ -44,6 +63,7 @@ export default function Dashboard() {
   const [range, setRange] = useState(28);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
 
   const loadData = useCallback(async (r) => {
     const analytics = await yt.analytics(r);
@@ -52,17 +72,27 @@ export default function Dashboard() {
 
   const init = useCallback(async () => {
     setLoading(true);
-    const [cfg, st] = await Promise.all([yt.config(), yt.status()]);
-    setConfig(cfg);
-    setStatus(st);
-    if (st.connected) {
-      try {
-        await loadData(range);
-      } catch (e) {
-        if (e?.response?.status === 401) setStatus({ ...st, connected: false });
+    setError(null);
+    try {
+      const [cfg, st] = await Promise.all([yt.config(), yt.status()]);
+      setConfig(cfg);
+      setStatus(st);
+      if (st.connected) {
+        try {
+          await loadData(range);
+        } catch (e) {
+          if (e?.response?.status === 401) {
+            setStatus({ ...st, connected: false });
+          } else {
+            setError("We couldn't load your analytics. YouTube may be rate-limiting, or the channel has no data in this range yet.");
+          }
+        }
       }
+    } catch (e) {
+      setError("Couldn't reach the server. Please try again in a moment.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [loadData, range]);
 
   useEffect(() => {
@@ -77,8 +107,11 @@ export default function Dashboard() {
   const changeRange = async (r) => {
     setRange(r);
     setRefreshing(true);
+    setError(null);
     try {
       await loadData(r);
+    } catch (e) {
+      setError("Couldn't load analytics for this range. Please try again.");
     } finally {
       setRefreshing(false);
     }
@@ -86,8 +119,11 @@ export default function Dashboard() {
 
   const refresh = async () => {
     setRefreshing(true);
+    setError(null);
     try {
       await loadData(range);
+    } catch (e) {
+      setError("Couldn't refresh analytics. Please try again.");
     } finally {
       setRefreshing(false);
     }
@@ -97,11 +133,13 @@ export default function Dashboard() {
     await yt.disconnect();
     setStatus({ ...status, connected: false });
     setData(null);
+    setError(null);
   };
 
   if (loading) return <LoadingState />;
 
   if (!status?.connected) {
+    if (error) return <ErrorState message={error} onRetry={init} />;
     return <ConnectScreen config={config} />;
   }
 
@@ -171,6 +209,8 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+      ) : error ? (
+        <ErrorState message={error} onRetry={refresh} />
       ) : (
         <LoadingState />
       )}

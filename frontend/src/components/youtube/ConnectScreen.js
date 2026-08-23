@@ -114,10 +114,18 @@ export const ConnectScreen = ({ config }) => {
             </div>
           </Step>
 
-          <Step n="3" title="Send me your credentials">
-            Share your <span className="text-white/80">Client ID</span> and{" "}
-            <span className="text-white/80">Client Secret</span> — I'll add them securely to the server config so
-            the button on the left goes live.
+          <Step n="3" title={ready ? "You're all set" : "Send me your credentials"}>
+            {ready ? (
+              <span className="text-emerald-300/90">
+                Client ID &amp; Client Secret are configured — hit <span className="text-white/80">Connect YouTube</span> to sign in and load your live data.
+              </span>
+            ) : (
+              <>
+                Share your <span className="text-white/80">Client ID</span> and{" "}
+                <span className="text-white/80">Client Secret</span> — I'll add them securely to the server config so
+                the button on the left goes live.
+              </>
+            )}
           </Step>
         </div>
 

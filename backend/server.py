@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import asyncio
 import logging
 import secrets
 from pathlib import Path
@@ -75,7 +76,7 @@ async def get_credentials() -> Credentials:
     )
     if not creds.valid:
         try:
-            creds.refresh(GoogleRequest())
+            await asyncio.to_thread(creds.refresh, GoogleRequest())
             doc["access_token"] = creds.token
             await save_token(doc)
         except Exception as e:
@@ -86,6 +87,142 @@ async def get_credentials() -> Credentials:
 
 def _fmt(d: date) -> str:
     return d.strftime("%Y-%m-%d")
+
+
+# ---- Blocking helpers (run via asyncio.to_thread to keep the event loop free) ----
+def _exchange_code(code: str):
+    return requests.post(TOKEN_ENDPOINT, data={
+        "code": code,
+        "client_id": GOOGLE_CLIENT_ID,
+        "client_secret": GOOGLE_CLIENT_SECRET,
+        "redirect_uri": OAUTH_REDIRECT_URI,
+        "grant_type": "authorization_code",
+    }, timeout=30)
+
+
+def _creds_from(token_data: dict) -> Credentials:
+    return Credentials(
+        token=token_data.get("access_token"),
+        refresh_token=token_data.get("refresh_token"),
+        token_uri=TOKEN_ENDPOINT,
+        client_id=GOOGLE_CLIENT_ID,
+        client_secret=GOOGLE_CLIENT_SECRET,
+        scopes=SCOPES,
+    )
+
+
+def _fetch_channel_identity(token_data: dict):
+    creds = _creds_from(token_data)
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    ch = yt.channels().list(part="snippet,statistics", mine=True).execute()
+    if not ch.get("items"):
+        return None
+    item = ch["items"][0]
+    return {
+        "id": item["id"],
+        "title": item["snippet"]["title"],
+        "thumbnail": item["snippet"]["thumbnails"]["default"]["url"],
+        "subscribers": int(item["statistics"].get("subscriberCount", 0)),
+        "views": int(item["statistics"].get("viewCount", 0)),
+        "videos": int(item["statistics"].get("videoCount", 0)),
+    }
+
+
+def _fetch_analytics_sync(creds: Credentials, range: int):
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    yta = build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
+
+    ch = yt.channels().list(part="snippet,statistics", mine=True).execute()
+    if not ch.get("items"):
+        return None
+    item = ch["items"][0]
+    channel = {
+        "id": item["id"],
+        "title": item["snippet"]["title"],
+        "thumbnail": item["snippet"]["thumbnails"]["high"]["url"],
+        "subscribers": int(item["statistics"].get("subscriberCount", 0)),
+        "totalViews": int(item["statistics"].get("viewCount", 0)),
+        "videoCount": int(item["statistics"].get("videoCount", 0)),
+    }
+
+    end = date.today()
+    start = end - timedelta(days=range)
+
+    totals = yta.reports().query(
+        ids="channel==MINE",
+        startDate=_fmt(start),
+        endDate=_fmt(end),
+        metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost,averageViewDuration",
+    ).execute()
+    t_row = totals.get("rows", [[0, 0, 0, 0, 0]])[0]
+    overview = {
+        "views": int(t_row[0]),
+        "watchTimeMinutes": int(t_row[1]),
+        "subscribersGained": int(t_row[2]),
+        "subscribersLost": int(t_row[3]),
+        "netSubscribers": int(t_row[2]) - int(t_row[3]),
+        "avgViewDurationSeconds": int(t_row[4]),
+    }
+
+    ts = yta.reports().query(
+        ids="channel==MINE",
+        startDate=_fmt(start),
+        endDate=_fmt(end),
+        metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost",
+        dimensions="day",
+        sort="day",
+    ).execute()
+    timeseries = []
+    for row in ts.get("rows", []):
+        timeseries.append({
+            "date": row[0],
+            "views": int(row[1]),
+            "watchTimeMinutes": int(row[2]),
+            "subscribers": int(row[3]) - int(row[4]),
+        })
+
+    top = yta.reports().query(
+        ids="channel==MINE",
+        startDate=_fmt(start),
+        endDate=_fmt(end),
+        metrics="views,estimatedMinutesWatched,averageViewDuration,likes",
+        dimensions="video",
+        sort="-views",
+        maxResults=10,
+    ).execute()
+    top_rows = top.get("rows", [])
+    video_ids = [r[0] for r in top_rows]
+    details = {}
+    if video_ids:
+        vids = yt.videos().list(part="snippet", id=",".join(video_ids)).execute()
+        for v in vids.get("items", []):
+            details[v["id"]] = {
+                "title": v["snippet"]["title"],
+                "thumbnail": v["snippet"]["thumbnails"]["medium"]["url"],
+                "publishedAt": v["snippet"]["publishedAt"],
+            }
+    top_videos = []
+    for r in top_rows:
+        vid = r[0]
+        d = details.get(vid, {})
+        top_videos.append({
+            "videoId": vid,
+            "title": d.get("title", vid),
+            "thumbnail": d.get("thumbnail"),
+            "publishedAt": d.get("publishedAt"),
+            "views": int(r[1]),
+            "watchTimeMinutes": int(r[2]),
+            "avgViewDurationSeconds": int(r[3]),
+            "likes": int(r[4]),
+        })
+
+    return {
+        "range": range,
+        "channel": channel,
+        "overview": overview,
+        "timeseries": timeseries,
+        "topVideos": top_videos,
+    }
 
 
 # ---------------- Routes ----------------
@@ -142,13 +279,11 @@ async def youtube_callback(code: str | None = None, error: str | None = None, st
     if error or not code:
         return RedirectResponse(url=f"{redirect_base}/?connected=0&reason={error or 'no_code'}")
 
-    resp = requests.post(TOKEN_ENDPOINT, data={
-        "code": code,
-        "client_id": GOOGLE_CLIENT_ID,
-        "client_secret": GOOGLE_CLIENT_SECRET,
-        "redirect_uri": OAUTH_REDIRECT_URI,
-        "grant_type": "authorization_code",
-    }, timeout=30)
+    try:
+        resp = await asyncio.to_thread(_exchange_code, code)
+    except Exception as e:
+        logger.error(f"Token exchange request failed: {e}")
+        return RedirectResponse(url=f"{redirect_base}/?connected=0&reason=token_exchange")
 
     if resp.status_code != 200:
         logger.error(f"Token exchange failed: {resp.text}")
@@ -161,28 +296,11 @@ async def youtube_callback(code: str | None = None, error: str | None = None, st
         "scope": tok.get("scope"),
     }
 
-    # Fetch channel identity to store alongside the token
+    # Fetch channel identity to store alongside the token (best-effort)
     try:
-        creds = Credentials(
-            token=token_data["access_token"],
-            refresh_token=token_data["refresh_token"],
-            token_uri=TOKEN_ENDPOINT,
-            client_id=GOOGLE_CLIENT_ID,
-            client_secret=GOOGLE_CLIENT_SECRET,
-            scopes=SCOPES,
-        )
-        yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
-        ch = yt.channels().list(part="snippet,statistics", mine=True).execute()
-        if ch.get("items"):
-            item = ch["items"][0]
-            token_data["channel"] = {
-                "id": item["id"],
-                "title": item["snippet"]["title"],
-                "thumbnail": item["snippet"]["thumbnails"]["default"]["url"],
-                "subscribers": int(item["statistics"].get("subscriberCount", 0)),
-                "views": int(item["statistics"].get("viewCount", 0)),
-                "videos": int(item["statistics"].get("videoCount", 0)),
-            }
+        channel = await asyncio.to_thread(_fetch_channel_identity, token_data)
+        if channel:
+            token_data["channel"] = channel
     except Exception as e:
         logger.error(f"Failed to fetch channel on callback: {e}")
 
@@ -201,108 +319,14 @@ async def youtube_analytics(range: int = 28):
     if range not in (28, 90, 365):
         range = 28
     creds = await get_credentials()
-
     try:
-        yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
-        yta = build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
-
-        ch = yt.channels().list(part="snippet,statistics", mine=True).execute()
-        if not ch.get("items"):
-            raise HTTPException(status_code=404, detail="channel_not_found")
-        item = ch["items"][0]
-        channel = {
-            "id": item["id"],
-            "title": item["snippet"]["title"],
-            "thumbnail": item["snippet"]["thumbnails"]["high"]["url"],
-            "subscribers": int(item["statistics"].get("subscriberCount", 0)),
-            "totalViews": int(item["statistics"].get("viewCount", 0)),
-            "videoCount": int(item["statistics"].get("videoCount", 0)),
-        }
-
-        end = date.today()
-        start = end - timedelta(days=range)
-
-        totals = yta.reports().query(
-            ids="channel==MINE",
-            startDate=_fmt(start),
-            endDate=_fmt(end),
-            metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost,averageViewDuration",
-        ).execute()
-
-        t_row = totals.get("rows", [[0, 0, 0, 0, 0]])[0]
-        overview = {
-            "views": int(t_row[0]),
-            "watchTimeMinutes": int(t_row[1]),
-            "subscribersGained": int(t_row[2]),
-            "subscribersLost": int(t_row[3]),
-            "netSubscribers": int(t_row[2]) - int(t_row[3]),
-            "avgViewDurationSeconds": int(t_row[4]),
-        }
-
-        ts = yta.reports().query(
-            ids="channel==MINE",
-            startDate=_fmt(start),
-            endDate=_fmt(end),
-            metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost",
-            dimensions="day",
-            sort="day",
-        ).execute()
-        timeseries = []
-        for row in ts.get("rows", []):
-            timeseries.append({
-                "date": row[0],
-                "views": int(row[1]),
-                "watchTimeMinutes": int(row[2]),
-                "subscribers": int(row[3]) - int(row[4]),
-            })
-
-        top = yta.reports().query(
-            ids="channel==MINE",
-            startDate=_fmt(start),
-            endDate=_fmt(end),
-            metrics="views,estimatedMinutesWatched,averageViewDuration,likes",
-            dimensions="video",
-            sort="-views",
-            maxResults=10,
-        ).execute()
-
-        top_rows = top.get("rows", [])
-        video_ids = [r[0] for r in top_rows]
-        details = {}
-        if video_ids:
-            vids = yt.videos().list(part="snippet", id=",".join(video_ids)).execute()
-            for v in vids.get("items", []):
-                details[v["id"]] = {
-                    "title": v["snippet"]["title"],
-                    "thumbnail": v["snippet"]["thumbnails"]["medium"]["url"],
-                    "publishedAt": v["snippet"]["publishedAt"],
-                }
-
-        top_videos = []
-        for r in top_rows:
-            vid = r[0]
-            d = details.get(vid, {})
-            top_videos.append({
-                "videoId": vid,
-                "title": d.get("title", vid),
-                "thumbnail": d.get("thumbnail"),
-                "publishedAt": d.get("publishedAt"),
-                "views": int(r[1]),
-                "watchTimeMinutes": int(r[2]),
-                "avgViewDurationSeconds": int(r[3]),
-                "likes": int(r[4]),
-            })
-
-        return {
-            "range": range,
-            "channel": channel,
-            "overview": overview,
-            "timeseries": timeseries,
-            "topVideos": top_videos,
-        }
+        result = await asyncio.to_thread(_fetch_analytics_sync, creds, range)
     except HttpError as e:
         logger.error(f"YouTube API error: {e}")
         raise HTTPException(status_code=502, detail="youtube_api_error")
+    if result is None:
+        raise HTTPException(status_code=404, detail="channel_not_found")
+    return result
 
 
 app.include_router(api_router)

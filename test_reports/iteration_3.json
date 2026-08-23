@@ -1,0 +1,27 @@
+{
+  "summary": "Regression-tested the STUCK SPINNER fix. Backend: 31/31 pytest tests pass in 3.13s against the public preview host (https://youtube-auth-setup.preview.emergentagent.com), including a new test_concurrency.py suite proving the event loop is not blocked (10 concurrent /api/youtube/config = all 200 in <5s; mixed config+status concurrency OK; /status returns {connected:false,credentials_configured:true} in <2s; /analytics returns 401 'not_connected' fast; /callback with no code returns 302 to ...connected=0&reason=no_code fast; 3 concurrent /analytics calls do NOT delay /status). Frontend: dashboard resolves out of the 'yt-loading' spinner into 'yt-connect-screen' in 0.58s (and again after reload), spinner count 0, no error state, no console errors. Redirect URI element shows exactly https://youtube-auth-setup.preview.emergentagent.com/api/youtube/callback and 'yt-connect-button' is enabled and successfully navigates to the real Google sign-in/consent URL with the matching redirect_uri, client_id, scopes, prompt=consent, access_type=offline (no redirect_uri_mismatch). Interactive Google consent and connected=true analytics rendering were left out of scope as instructed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Connect screen (1920x1080)", "issues": ["Setup card step 3 'Send me your credentials ... so the button on the left goes live' is still shown even though credentials_configured=true and the button is already live — slightly contradictory copy (minor).", "Content vertically centered leaves a large empty band below ~y=630 on 1080p; acceptable but slightly top-heavy."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/backend/tests/test_concurrency.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": ["Optional copy tweak: hide/soften setup step 3 when credentials_configured is true."],
+  "critical_code_review_comments": [
+    "server.py correctly offloads all blocking IO (requests.post token exchange, googleapiclient channel/analytics calls, creds.refresh) via asyncio.to_thread — no remaining sync network IO in async handlers.",
+    "youtube_callback catches token-exchange exceptions and redirects instead of raising, so an OAuth failure can no longer hang the loop.",
+    "Dashboard.init() wraps in try/catch/finally with setLoading(false) in finally — the infinite-spinner path is closed.",
+    "Minor: OAuth 'state' is generated but never validated on callback (no CSRF check). Low risk for a single-user app but worth noting."
+  ],
+  "updated_files": ["/app/backend/tests/test_concurrency.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. No token document created; app remains in not-connected state.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No app login; Google OAuth only (client id/secret in backend .env). Interactive consent not automated.",
+  "context_for_next_testing_agent": "BASE_URL is derived from OAUTH_REDIRECT_URI in /app/backend/.env. Run: cd /app/backend && python -m pytest tests/ -v. test_concurrency.py is the regression guard for the event-loop-blocking bug. To test the connected=true dashboard (KpiPanel/ViewsChart/TopVideosTable, range selector 28/90/365, refresh, disconnect) a real channel-owner Google consent is required — currently untested.",
+  "rca_of_the_issue": "Original spinner bug: blocking network IO (requests.post + googleapiclient) inside async FastAPI handlers serialized the single-worker event loop, so /config and /status hung and the frontend, lacking a finally-block, never cleared loading. Fix verified: asyncio.to_thread offloading + try/finally in Dashboard.init. Concurrency test confirms 10 simultaneous requests complete in well under the threshold."
+}
