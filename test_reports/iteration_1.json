@@ -1,0 +1,56 @@
+{
+  "summary": "Backend-only test run (24/25 pytest cases passed) focused on isolating the Google 'Error 400: redirect_uri_mismatch'. Verified /api/youtube/config, /api/youtube/auth/url, /api/youtube/status, /api/youtube/analytics and the /api/youtube/callback error paths on the external preview URL. CONCLUSION: the backend is internally self-consistent — config, auth-url and the callback token exchange all read the single OAUTH_REDIRECT_URI env var, and the auth URL's URL-decoded redirect_uri is character-for-character identical to /api/youtube/config's redirect_uri ('https://676b4954-c764-431c-9ce1-e51137c441a1.preview.emergentagent.com/api/youtube/callback', https scheme, correct path, no trailing slash, no query/fragment). The app is therefore NOT the cause of redirect_uri_mismatch; the exact string above must be registered as an Authorized redirect URI in Google Cloud Console for client 76258994269-m1j9jmkfdtdr7k4rd6bl4fnf5s3j72s1.apps.googleusercontent.com. Interactive Google consent was intentionally not automated. The single failing assertion is an environment/host inconsistency (see backend_issues.minor) that is a likely practical trigger of the user's error.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "env config (/app/frontend/.env vs /app/backend/.env)",
+        "issue": "HOST MISMATCH: frontend REACT_APP_BACKEND_URL = 'https://youtube-auth-setup.preview.emergentagent.com' while OAUTH_REDIRECT_URI / APP_BASE_URL = 'https://676b4954-c764-431c-9ce1-e51137c441a1.preview.emergentagent.com'. Both hosts serve the same deployment (verified: both return 200 for /api/youtube/config and both emit the SAME 676b... redirect_uri), so the flow still functions, but the user browsing the 'youtube-auth-setup' host is sent to Google with a redirect_uri on a DIFFERENT host and is then bounced to the 676b host after callback. If the user registered the 'youtube-auth-setup' URL in Google Cloud Console, this alone produces redirect_uri_mismatch. Decide on ONE canonical host and use it for both env files + Google Console."
+      },
+      {
+        "endpoint": "GET /api/youtube/callback",
+        "issue": "The `state` value generated in /api/youtube/auth/url is never persisted or validated in the callback (accepted and ignored) -> no CSRF protection on the OAuth callback."
+      },
+      {
+        "endpoint": "GET /api/youtube/callback",
+        "issue": "APP_BASE_URL is concatenated as f'{redirect_base}/?connected=1'; since APP_BASE_URL has no trailing slash this is fine, but if APP_BASE_URL is empty the fallback '/' yields '//?connected=0' (protocol-relative URL). Minor robustness issue."
+      },
+      {
+        "endpoint": "GET /api/youtube/callback",
+        "issue": "Token exchange uses blocking `requests.post` inside an async endpoint (blocks the event loop). Use httpx.AsyncClient or run_in_threadpool. Same applies to the synchronous googleapiclient `build(...).execute()` calls in /api/youtube/analytics."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "USER ACTION (root cause of Error 400): add the exact string 'https://676b4954-c764-431c-9ce1-e51137c441a1.preview.emergentagent.com/api/youtube/callback' to Authorized redirect URIs for OAuth client 76258994269-m1j9jmkfdtdr7k4rd6bl4fnf5s3j72s1.apps.googleusercontent.com (no trailing slash, https, exact case) and add the origin to Authorized JavaScript origins.",
+    "Reconcile the host mismatch: make REACT_APP_BACKEND_URL, OAUTH_REDIRECT_URI and APP_BASE_URL all use the same canonical preview host, and register that same host in Google Console. Currently frontend talks to youtube-auth-setup.preview.emergentagent.com while OAuth uses the 676b... host.",
+    "Persist and validate the OAuth `state` in the callback (CSRF).",
+    "Replace blocking requests/googleapiclient calls in async endpoints with async equivalents or threadpool offload."
+  ],
+  "critical_code_review_comments": [
+    "server.py: redirect_uri is correctly sourced from a single OAUTH_REDIRECT_URI env var in all three places (config line 102, auth/url line 128, callback line 149) — no derivation from request headers, so there is no chance of a scheme/host drift. Good.",
+    "server.py callback ignores `state`; generated with secrets.token_urlsafe(16) but never stored -> CSRF hole in the OAuth flow.",
+    "server.py mixes sync IO (requests.post, googleapiclient execute) into async handlers.",
+    "Mongo token doc uses _id='singleton'; /api/youtube/status returns only whitelisted keys so no _id leaks (verified in tests)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/iteration_1.json"
+  ],
+  "success_rate": {"backend": "96% (24/25)", "frontend": "not tested (backend-only request)"},
+  "seed_data_creation": "None. No writes performed; no token was stored (status remains connected=false).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "/app/memory/test_credentials.md — no app login exists (Google OAuth only). Note: that file still says GOOGLE_CLIENT_ID/SECRET are EMPTY, which is now stale — both are populated in /app/backend/.env. Please update the memory file.",
+  "context_for_next_testing_agent": "Regression suite lives at /app/backend/tests/backend_test.py (25 pytest cases, xdist-parallel via /app/backend/pytest.ini). It derives BASE_URL from OAUTH_REDIRECT_URI in /app/backend/.env. All OAuth-initiation endpoints verified; only the frontend-host-vs-redirect-host consistency test fails by design to flag the env mismatch. Interactive Google consent is NOT automatable — connected=true paths (/api/youtube/analytics 200, /api/youtube/disconnect) remain untested and require the real channel owner to sign in after the Google Console redirect URI is registered.",
+  "rca_of_the_issue": "Error 400: redirect_uri_mismatch is raised by Google, not by this app. Verified evidence: GET /api/youtube/auth/url emits redirect_uri=https%3A%2F%2F676b4954-c764-431c-9ce1-e51137c441a1.preview.emergentagent.com%2Fapi%2Fyoutube%2Fcallback which URL-decodes to exactly the value returned by GET /api/youtube/config, and the same constant is reused in the callback token exchange — so the app side is consistent and correct. The mismatch must come from the Google Cloud Console OAuth client not having that exact URI in its Authorized redirect URIs list. A contributing factor: the app is served on two hosts (frontend env points at youtube-auth-setup.preview.emergentagent.com, OAuth uses the 676b... host), so the user may have registered the wrong one. Repro of the app-side verification: curl <base>/api/youtube/config and curl <base>/api/youtube/auth/url, then compare the decoded redirect_uri."
+}

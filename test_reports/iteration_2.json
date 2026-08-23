@@ -1,0 +1,32 @@
+{
+  "summary": "Backend-only re-verification of the OAuth redirect_uri host mismatch fix. Ran the existing pytest suite (/app/backend/tests/backend_test.py, 25 tests) against the public host https://youtube-auth-setup.preview.emergentagent.com: 25/25 PASSED, including the host-consistency assertion that failed in iteration_1. Also live-curled /api/youtube/config, /api/youtube/status, /api/youtube/auth/url and /api/youtube/analytics to confirm actual emitted values. All three hosts (frontend REACT_APP_BACKEND_URL, backend OAUTH_REDIRECT_URI, backend APP_BASE_URL) are now the same canonical host. Interactive Google consent (connected=true paths) remains out of scope and untested.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "No code fix needed. Remaining user action: ensure https://youtube-auth-setup.preview.emergentagent.com/api/youtube/callback is registered as an Authorized redirect URI (and the origin as an Authorized JavaScript origin) for OAuth client 76258994269-... in Google Cloud Console. If the app URL/preview host ever changes, OAUTH_REDIRECT_URI + APP_BASE_URL must be updated and the new URI re-registered."
+  ],
+  "critical_code_review_comments": [
+    "server.py correctly derives redirect_uri from a single OAUTH_REDIRECT_URI env var in all three code paths (config L102, auth/url L128, callback L149) - no duplication drift.",
+    "OAUTH_REDIRECT_URI / APP_BASE_URL default to '' via os.environ.get(...,''); credentials_configured() guards this, but consider failing fast at startup so a misconfigured deploy is loud rather than silently returning credentials_configured=false.",
+    "OAuth `state` is generated per call and unique, but verify it is persisted/validated in the callback for CSRF protection (callback path could not be exercised without real consent)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100%", "frontend": "not tested (backend-only request)"},
+  "seed_data_creation": "none",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": false,
+  "test_credentials": "No app credentials; Google OAuth only. /app/memory/test_credentials.md present and accurate.",
+  "context_for_next_testing_agent": "Verified values live: config.redirect_uri == 'https://youtube-auth-setup.preview.emergentagent.com/api/youtube/callback' (https, no trailing slash, no query/fragment); auth/url decoded redirect_uri identical; client_id 76258994269-m1j9jmkfdtdr7k4rd6bl4fnf5s3j72s1.apps.googleusercontent.com; response_type=code, access_type=offline, prompt=consent, include_granted_scopes=true, unique state; scopes youtube.readonly + yt-analytics.readonly; /api/youtube/status -> {connected:false, credentials_configured:true}; /api/youtube/analytics -> 401 detail 'not_connected' (all range values), 422 for non-int range; callback error paths redirect 302 with connected=0&reason=no_code / reason=access_denied. Untestable without channel owner: token exchange, refresh, connected=true analytics payload, disconnect.",
+  "rca_of_the_issue": "iteration_1 failure was a host mismatch: backend OAUTH_REDIRECT_URI/APP_BASE_URL pointed at the stale 676b4954-... preview host while the frontend was served from youtube-auth-setup.preview.emergentagent.com, so Google received a redirect_uri not matching the served origin/registered entry -> Error 400 redirect_uri_mismatch. Fix (backend .env now uses the youtube-auth-setup host) is confirmed effective; the previously failing consistency test now passes."
+}
