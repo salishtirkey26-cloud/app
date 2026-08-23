@@ -20,6 +20,7 @@ export const yt = {
       })
       .then((r) => r.data),
   uploads: () => axios.get(`${API}/youtube/uploads`).then((r) => r.data),
+  playlists: () => axios.get(`${API}/youtube/playlists`).then((r) => r.data),
 };
 
 export const fmtNum = (n) => {

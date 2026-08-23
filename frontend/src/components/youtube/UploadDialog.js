@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { toast } from "sonner";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -27,6 +27,8 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState("");
   const [privacy, setPrivacy] = useState("private");
+  const [playlistId, setPlaylistId] = useState("none");
+  const [playlists, setPlaylists] = useState([]);
   const [generating, setGenerating] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -34,9 +36,15 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
   const inputRef = useRef(null);
   const thumbRef = useRef(null);
 
+  useEffect(() => {
+    if (open) {
+      yt.playlists().then((r) => setPlaylists(r.playlists || [])).catch(() => {});
+    }
+  }, [open]);
+
   const reset = () => {
     setFile(null); setThumb(null); setThumbPreview(null); setTopic(""); setTitle("");
-    setDescription(""); setTags(""); setPrivacy("private"); setProgress(0);
+    setDescription(""); setTags(""); setPrivacy("private"); setPlaylistId("none"); setProgress(0);
     setDone(null); setUploading(false); setGenerating(false);
   };
 
@@ -96,6 +104,7 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
     fd.append("description", description);
     fd.append("tags", tags);
     fd.append("privacyStatus", privacy);
+    if (playlistId && playlistId !== "none") fd.append("playlistId", playlistId);
     if (thumb) fd.append("thumbnail", thumb);
     try {
       const res = await yt.upload(fd, (e) => {
@@ -105,6 +114,9 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
       toast.success("Video uploaded to YouTube!");
       if (thumb && res.thumbnail_status === "failed") {
         toast.warning("Video is up, but the custom thumbnail needs a verified channel.");
+      }
+      if (playlistId !== "none" && res.playlist_status === "failed") {
+        toast.warning("Video uploaded, but couldn't be added to the playlist.");
       }
       onUploaded?.();
     } catch (e) {
@@ -255,6 +267,29 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
                   {PRIVACY.map((p) => (
                     <SelectItem key={p.value} value={p.value} className="text-white focus:bg-white/10 focus:text-white">
                       {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Playlist (optional) */}
+            <div className="space-y-1.5">
+              <label className="text-xs uppercase tracking-wider text-white/40">Add to playlist (optional)</label>
+              <Select value={playlistId} onValueChange={setPlaylistId}>
+                <SelectTrigger data-testid={DASHBOARD.uploadPlaylist} className="border-white/15 bg-black/40 text-white">
+                  <SelectValue placeholder="Don't add to a playlist" />
+                </SelectTrigger>
+                <SelectContent className="border-white/10 bg-[hsl(240_5%_10%)] text-white">
+                  <SelectItem value="none" className="text-white focus:bg-white/10 focus:text-white">
+                    Don't add to a playlist
+                  </SelectItem>
+                  {playlists.length === 0 && (
+                    <div className="px-2 py-1.5 text-xs text-white/35">No playlists on this channel yet</div>
+                  )}
+                  {playlists.map((p) => (
+                    <SelectItem key={p.id} value={p.id} className="text-white focus:bg-white/10 focus:text-white">
+                      {p.title} ({p.count})
                     </SelectItem>
                   ))}
                 </SelectContent>

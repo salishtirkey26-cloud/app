@@ -32,6 +32,7 @@ export const DASHBOARD = {
   uploadDescription: "yt-upload-description",
   uploadTags: "yt-upload-tags",
   uploadPrivacy: "yt-upload-privacy",
+  uploadPlaylist: "yt-upload-playlist",
   uploadThumbInput: "yt-upload-thumb-input",
   uploadThumbZone: "yt-upload-thumb-zone",
   uploadSubmit: "yt-upload-submit",

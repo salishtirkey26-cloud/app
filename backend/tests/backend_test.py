@@ -84,6 +84,7 @@ class TestYoutubeConfig:
             SCOPE_YT_READONLY,
             SCOPE_YTA_READONLY,
             "https://www.googleapis.com/auth/youtube.upload",
+            "https://www.googleapis.com/auth/youtube.force-ssl",
         }
 
 

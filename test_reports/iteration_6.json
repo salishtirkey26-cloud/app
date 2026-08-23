@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 6: verified the invalid_scope refresh regression fix, the new GET /api/youtube/playlists endpoint, the optional playlistId form field on POST /api/youtube/upload, and the frontend Playlist Assign UI (route-stubbed). Backend: 65/65 pytest tests pass (18 new in test_playlists.py). Frontend: upload dialog playlist Select renders default + stubbed playlists, selection works, playlistId is sent in the multipart body, success state renders, and the playlist_status='failed' warning toast appears. Real connected dashboard (can_upload=false) renders with 'Enable uploads' and zero console errors. Real playlist add / real publish were NOT executed (read-only token, interactive consent out of scope).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/youtube/analytics?range=28", "issue": "Flaky Cloudflare 502 (~1 of 2 full-suite runs) when 3 analytics ranges are queried in parallel by pytest-xdist; passed on retry and on all serial runs. Likely slow upstream YouTube Analytics calls exceeding the edge timeout - consider caching/short-circuit or a slightly leaner query set."},
+      {"endpoint": "/api/youtube/status vs /api/youtube/upload", "issue": "can_upload is true when the token has youtube.upload OR youtube.force-ssl, but the upload route gates on youtube.upload only. A token with force-ssl but not upload would show the Upload button in the UI and then 403 upload_scope_missing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Upload dialog - Add to playlist", "issues": ["When the channel has no playlists (real state today returns playlists: []) the Select shows only 'Don't add to a playlist' with no hint that the channel has no playlists; a disabled 'No playlists on this channel' item would be clearer.", "yt.playlists() failure is swallowed (.catch(() => {})) - no toast/inline note if playlist fetch fails, so the field silently looks empty."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_playlists.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iter6_playlists.xml",
+    "/app/test_reports/pytest/iter6_all.xml"
+  ],
+  "action_items": [
+    "Optional: align can_upload with the upload gate (either accept force-ssl in the upload route or require youtube.upload for can_upload).",
+    "Optional: surface an empty/failed playlist-fetch state in the UploadDialog playlist Select.",
+    "Investigate the intermittent 502 on /api/youtube/analytics under concurrent range requests (edge timeout on slow YouTube Analytics calls)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 637 lines and growing - split OAuth, analytics and upload/playlist concerns into modules before it crosses the 700-line threshold.",
+    "youtube_upload() calls get_credentials() and then load_token() again - one extra Mongo read; reuse the doc already loaded.",
+    "The OAuth `state` value is generated in /youtube/auth/url but never persisted or validated in /youtube/callback (pre-existing CSRF gap).",
+    "Playlist add is attempted whenever playlistId is present without checking that the token granted youtube.force-ssl; it degrades to playlist_status='failed' but a scope pre-check would give a clearer signal."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_playlists.py",
+    "/app/backend/tests/backend_test.py"
+  ],
+  "success_rate": {"backend": "100% (65/65)", "frontend": "100% of stubbed + real-dashboard checks"},
+  "seed_data_creation": "None persisted. Upload attempts were rejected by the scope gate (403) before any DB write; frontend upload calls were route-stubbed so no youtube_uploads documents were created.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No app login. Real read-only Google OAuth token stored (channel 'Oncology Learning Hub', can_upload=false).",
+  "context_for_next_testing_agent": "REGRESSION CONFIRMED FIXED: get_credentials()/_creds_from() using doc['scope'] means analytics (all 3 ranges) and /api/youtube/playlists both return 200 - no invalid_scope. Real /api/youtube/playlists returns {\"playlists\": []} (channel has no playlists), so playlist UI must be tested with Playwright route stubs on **/api/youtube/playlists. Upload is still gated: any POST /api/youtube/upload with a video content-type returns 403 upload_scope_missing; non-video returns 400 invalid_file_type first. Reusable suites: /app/backend/tests/{backend_test,test_playlists,test_uploads,test_thumbnail,test_concurrency}.py (run serially if the analytics 502 flake reappears). Do not click through Google consent - 'Enable uploads' correctly redirects to accounts.google.com.",
+  "rca_of_the_issue": "Previous invalid_scope 500s came from constructing Credentials with the full SCOPES list while the stored refresh token only granted the two readonly scopes; Google rejects a refresh that requests a wider scope set. The fix (scopes=(doc['scope'] or '').split() or None) makes the refresh request match the granted scope, verified by analytics/playlists both returning 200 real data."
+}

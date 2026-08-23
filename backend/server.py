@@ -43,10 +43,12 @@ EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/yt-analytics.readonly",
     UPLOAD_SCOPE,
+    MANAGE_SCOPE,
 ]
 TOKEN_DOC_ID = "singleton"  # single-user app
 
@@ -104,7 +106,7 @@ async def get_credentials() -> Credentials:
         token_uri=TOKEN_ENDPOINT,
         client_id=GOOGLE_CLIENT_ID,
         client_secret=GOOGLE_CLIENT_SECRET,
-        scopes=SCOPES,
+        scopes=(doc.get("scope") or "").split() or None,
     )
     if not creds.valid:
         try:
@@ -139,7 +141,7 @@ def _creds_from(token_data: dict) -> Credentials:
         token_uri=TOKEN_ENDPOINT,
         client_id=GOOGLE_CLIENT_ID,
         client_secret=GOOGLE_CLIENT_SECRET,
-        scopes=SCOPES,
+        scopes=(token_data.get("scope") or "").split() or None,
     )
 
 
@@ -333,6 +335,27 @@ def _set_thumbnail_sync(creds: Credentials, video_id: str, path: str):
     yt.thumbnails().set(videoId=video_id, media_body=media).execute()
 
 
+def _fetch_playlists_sync(creds: Credentials):
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    res = yt.playlists().list(part="snippet,contentDetails", mine=True, maxResults=50).execute()
+    return [
+        {
+            "id": it["id"],
+            "title": it["snippet"]["title"],
+            "count": it.get("contentDetails", {}).get("itemCount", 0),
+        }
+        for it in res.get("items", [])
+    ]
+
+
+def _add_to_playlist_sync(creds: Credentials, playlist_id: str, video_id: str):
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    yt.playlistItems().insert(
+        part="snippet",
+        body={"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
+    ).execute()
+
+
 def _build_metadata_chat(topic: str):
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     chat = LlmChat(
@@ -394,7 +417,7 @@ async def youtube_status():
     return {
         "connected": True,
         "credentials_configured": True,
-        "can_upload": UPLOAD_SCOPE in (doc.get("scope") or ""),
+        "can_upload": UPLOAD_SCOPE in (doc.get("scope") or "") or MANAGE_SCOPE in (doc.get("scope") or ""),
         "channel": doc.get("channel"),
     }
 
@@ -490,6 +513,17 @@ async def youtube_generate_metadata(req: MetadataRequest):
         raise HTTPException(status_code=502, detail="metadata_generation_failed")
 
 
+@api_router.get("/youtube/playlists")
+async def youtube_playlists():
+    creds = await get_credentials()
+    try:
+        playlists = await asyncio.to_thread(_fetch_playlists_sync, creds)
+    except HttpError as e:
+        logger.error(f"Playlist fetch error: {e}")
+        raise HTTPException(status_code=502, detail="playlist_fetch_failed")
+    return {"playlists": playlists}
+
+
 @api_router.post("/youtube/upload")
 async def youtube_upload(
     file: UploadFile = File(...),
@@ -497,13 +531,15 @@ async def youtube_upload(
     description: str = Form(""),
     tags: str = Form(""),
     privacyStatus: str = Form("private"),
+    playlistId: str = Form(""),
     thumbnail: UploadFile = File(None),
 ):
     if file.content_type and not file.content_type.startswith("video/"):
         raise HTTPException(status_code=400, detail="invalid_file_type")
     creds = await get_credentials()
     doc = await load_token()
-    if UPLOAD_SCOPE not in (doc.get("scope") or ""):
+    scope = doc.get("scope") or ""
+    if UPLOAD_SCOPE not in scope and MANAGE_SCOPE not in scope:
         raise HTTPException(status_code=403, detail="upload_scope_missing")
     if privacyStatus not in ("public", "unlisted", "private"):
         privacyStatus = "private"
@@ -543,6 +579,16 @@ async def youtube_upload(
                 thumbnail_status = "set"
             except Exception as e:
                 logger.warning(f"Thumbnail set failed (channel may be unverified): {e}")
+
+        # Optional: add to a playlist
+        playlist_status = None
+        if playlistId:
+            playlist_status = "failed"
+            try:
+                await asyncio.to_thread(_add_to_playlist_sync, creds, playlistId, video_id)
+                playlist_status = "added"
+            except Exception as e:
+                logger.warning(f"Add to playlist failed: {e}")
     finally:
         for p in (tmp.name, thumb_tmp.name if thumb_tmp else None):
             if p:
@@ -557,6 +603,7 @@ async def youtube_upload(
         "privacy": privacyStatus,
         "thumbnail_url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
         "thumbnail_status": thumbnail_status,
+        "playlist_status": playlist_status,
         "url": f"https://youtu.be/{video_id}",
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
         "created_at": datetime.now(timezone.utc).isoformat(),

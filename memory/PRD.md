@@ -25,10 +25,11 @@ Note: project started as blank Emergent boilerplate (no prior dashboard/mocked d
 - All blocking IO offloaded via asyncio.to_thread (fixed event-loop-blocking spinner bug).
 - Frontend: ConnectScreen, Dashboard (header, KpiPanel w/ growth deltas, ViewsChart, TopVideosTable, TrafficSources panel, range selector, refresh, CSV export, disconnect), resilient error/retry states.
 - CSV export is client-side (`/app/frontend/src/lib/csv.js`): overview+deltas, daily series, traffic sources, top videos.
-- Video uploads (manual): `youtube.upload` scope + reconnect flow; AI metadata (gpt-5.4 via Emergent LLM key); endpoints `/generate-metadata`, `/upload` (multipart, resumable), `/uploads`; UploadDialog UI with file picker, AI draft, privacy select, progress.
-- Verified: 41/41 automated tests pass (iteration_4). Metadata gen (real LLM), upload scope-gating, uploads listing, Enable-uploads redirect all confirmed. NOT automatable: interactive reconnect for upload scope + real video publish (need channel owner).
+- Video uploads (manual): `youtube.upload` + `youtube.force-ssl` scopes + reconnect flow; AI metadata (gpt-5.4); custom thumbnail; add-to-playlist; endpoints `/generate-metadata`, `/upload` (multipart), `/uploads`, `/playlists`; UploadDialog + UploadHistory UI.
+- get_credentials()/_creds_from() build Credentials from the token's GRANTED scope (not full SCOPES) — fixes invalid_scope refresh error.
+- Verified: 65/65 automated tests pass (iteration_6). NOT automatable: interactive reconnect + real publish/playlist writes (need channel owner).
 
 ## Backlog
-- P0: User clicks "Enable uploads" (reconnect) → then a real video publish to verify end-to-end.
-- P1: Upload history UI (GET /uploads); server-side max-size/MIME guard; per-video CTR/impressions.
+- P0: User clicks "Enable uploads" (reconnect) → real publish with thumbnail + playlist assignment.
+- P1: OAuth `state` CSRF validation; upload-history delete; investigate intermittent analytics 502 under parallel range requests.
 - P2: Scheduled/bulk uploads; multi-user accounts; device/geography breakdowns.
