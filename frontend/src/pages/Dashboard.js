@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { Youtube, LogOut, RefreshCw, Users, Loader2, AlertTriangle, Download } from "lucide-react";
+import { Youtube, LogOut, RefreshCw, Users, Loader2, AlertTriangle, Download, UploadCloud, KeyRound } from "lucide-react";
 import { DASHBOARD } from "@/constants/testIds";
 import { yt, fmtNum, fmtFull } from "@/lib/youtube";
 import { exportAnalyticsCsv } from "@/lib/csv";
@@ -8,6 +8,7 @@ import { KpiPanel } from "@/components/youtube/KpiPanel";
 import { ViewsChart } from "@/components/youtube/ViewsChart";
 import { TopVideosTable } from "@/components/youtube/TopVideosTable";
 import { TrafficSources } from "@/components/youtube/TrafficSources";
+import { UploadDialog } from "@/components/youtube/UploadDialog";
 
 const RANGES = [
   { value: 28, label: "28D" },
@@ -66,6 +67,14 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+
+  const canUpload = status?.can_upload;
+
+  const enableUploads = async () => {
+    const { url } = await yt.authUrl();
+    window.location.href = url;
+  };
 
   const loadData = useCallback(async (r) => {
     const analytics = await yt.analytics(r);
@@ -179,6 +188,24 @@ export default function Dashboard() {
 
         <div className="flex items-center gap-2">
           <RangeSelector range={range} onChange={changeRange} />
+          {canUpload ? (
+            <button
+              data-testid={DASHBOARD.uploadOpenButton}
+              onClick={() => setUploadOpen(true)}
+              className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-white transition-colors duration-200 hover:bg-[hsl(0_100%_42%)]"
+            >
+              <UploadCloud className="h-3.5 w-3.5" /> Upload
+            </button>
+          ) : (
+            <button
+              data-testid={DASHBOARD.enableUploadsButton}
+              onClick={enableUploads}
+              className="flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/15 px-3 py-2 text-xs font-semibold text-white transition-colors duration-200 hover:bg-primary/25"
+              title="Reconnect to grant upload permission"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Enable uploads
+            </button>
+          )}
           <button
             data-testid={DASHBOARD.exportButton}
             onClick={() => data && exportAnalyticsCsv(data)}
@@ -228,6 +255,8 @@ export default function Dashboard() {
       ) : (
         <LoadingState />
       )}
+
+      <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} onUploaded={refresh} />
     </div>
   );
 }

@@ -1,12 +1,16 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Form
 from fastapi.responses import RedirectResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel
 import os
 import asyncio
 import logging
 import secrets
+import json
+import re
+import tempfile
 from pathlib import Path
 from datetime import datetime, timezone, date, timedelta
 from urllib.parse import urlencode
@@ -16,6 +20,7 @@ from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleRequest
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload
 
 
 ROOT_DIR = Path(__file__).parent
@@ -33,12 +38,15 @@ GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '')
 GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '')
 OAUTH_REDIRECT_URI = os.environ.get('OAUTH_REDIRECT_URI', '')
 APP_BASE_URL = os.environ.get('APP_BASE_URL', '')
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
 
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/yt-analytics.readonly",
+    UPLOAD_SCOPE,
 ]
 TOKEN_DOC_ID = "singleton"  # single-user app
 
@@ -296,6 +304,64 @@ def _fetch_analytics_sync(creds: Credentials, range: int):
     }
 
 
+def _upload_video_sync(creds: Credentials, path: str, title: str, description: str,
+                       tags: list, privacy: str, category_id: str = "22"):
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    body = {
+        "snippet": {
+            "title": title[:100],
+            "description": description,
+            "tags": tags,
+            "categoryId": category_id,
+        },
+        "status": {
+            "privacyStatus": privacy,
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+    media = MediaFileUpload(path, chunksize=-1, resumable=True)
+    request = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+    response = None
+    while response is None:
+        _, response = request.next_chunk()
+    return response
+
+
+def _build_metadata_chat(topic: str):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"yt-meta-{secrets.token_hex(6)}",
+        system_message="You are a YouTube growth and SEO expert. You always reply with a single valid JSON object and nothing else.",
+    ).with_model("openai", "gpt-5.4")
+    prompt = (
+        f"Write SEO-optimized YouTube metadata for a video about: \"{topic}\".\n"
+        "Return ONLY a JSON object with exactly these keys:\n"
+        '- "title": a catchy, click-worthy title, max 100 characters.\n'
+        '- "description": 2-3 short paragraphs, starts with a strong hook, includes relevant context and a call to action.\n'
+        '- "tags": an array of 8-15 lowercase keyword strings.\n'
+        "Do not wrap the JSON in markdown fences."
+    )
+    return chat, UserMessage(text=prompt)
+
+
+async def _generate_metadata(topic: str) -> dict:
+    chat, message = _build_metadata_chat(topic)
+    raw = await chat.send_message(message)
+    text = raw if isinstance(raw, str) else str(raw)
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    data = json.loads(match.group(0) if match else text)
+    tags = data.get("tags", [])
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.split(",") if t.strip()]
+    return {
+        "title": str(data.get("title", ""))[:100],
+        "description": str(data.get("description", "")),
+        "tags": tags,
+    }
+
+
 # ---------------- Routes ----------------
 @api_router.get("/")
 async def root():
@@ -322,6 +388,7 @@ async def youtube_status():
     return {
         "connected": True,
         "credentials_configured": True,
+        "can_upload": UPLOAD_SCOPE in (doc.get("scope") or ""),
         "channel": doc.get("channel"),
     }
 
@@ -398,6 +465,86 @@ async def youtube_analytics(range: int = 28):
     if result is None:
         raise HTTPException(status_code=404, detail="channel_not_found")
     return result
+
+
+class MetadataRequest(BaseModel):
+    topic: str
+
+
+@api_router.post("/youtube/generate-metadata")
+async def youtube_generate_metadata(req: MetadataRequest):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=400, detail="llm_key_missing")
+    if not req.topic.strip():
+        raise HTTPException(status_code=400, detail="topic_required")
+    try:
+        return await _generate_metadata(req.topic.strip())
+    except Exception as e:
+        logger.error(f"Metadata generation failed: {e}")
+        raise HTTPException(status_code=502, detail="metadata_generation_failed")
+
+
+@api_router.post("/youtube/upload")
+async def youtube_upload(
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    description: str = Form(""),
+    tags: str = Form(""),
+    privacyStatus: str = Form("private"),
+):
+    creds = await get_credentials()
+    doc = await load_token()
+    if UPLOAD_SCOPE not in (doc.get("scope") or ""):
+        raise HTTPException(status_code=403, detail="upload_scope_missing")
+    if file.content_type and not file.content_type.startswith("video/"):
+        raise HTTPException(status_code=400, detail="invalid_file_type")
+    if privacyStatus not in ("public", "unlisted", "private"):
+        privacyStatus = "private"
+
+    suffix = os.path.splitext(file.filename or "")[1] or ".mp4"
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    try:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            tmp.write(chunk)
+        tmp.close()
+
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+        try:
+            resp = await asyncio.to_thread(
+                _upload_video_sync, creds, tmp.name, title, description, tag_list, privacyStatus
+            )
+        except HttpError as e:
+            logger.error(f"YouTube upload error: {e}")
+            raise HTTPException(status_code=502, detail="upload_failed")
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+
+    video_id = resp.get("id")
+    record = {
+        "video_id": video_id,
+        "title": title[:100],
+        "privacy": privacyStatus,
+        "url": f"https://youtu.be/{video_id}",
+        "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.youtube_uploads.insert_one({**record})
+    record.pop("_id", None)
+    return record
+
+
+@api_router.get("/youtube/uploads")
+async def youtube_uploads():
+    docs = await db.youtube_uploads.find().sort("created_at", -1).to_list(length=50)
+    for d in docs:
+        d.pop("_id", None)
+    return {"uploads": docs}
 
 
 app.include_router(api_router)

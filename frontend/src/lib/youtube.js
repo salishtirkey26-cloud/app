@@ -10,6 +10,15 @@ export const yt = {
   disconnect: () => axios.post(`${API}/youtube/disconnect`).then((r) => r.data),
   analytics: (range) =>
     axios.get(`${API}/youtube/analytics`, { params: { range } }).then((r) => r.data),
+  generateMetadata: (topic) =>
+    axios.post(`${API}/youtube/generate-metadata`, { topic }).then((r) => r.data),
+  upload: (formData, onProgress) =>
+    axios
+      .post(`${API}/youtube/upload`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: onProgress,
+      })
+      .then((r) => r.data),
 };
 
 export const fmtNum = (n) => {

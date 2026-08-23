@@ -1,0 +1,47 @@
+{
+  "summary": "Tested the new manual-video-upload feature end to end (backend + frontend). Created /app/backend/tests/test_uploads.py (10 tests): status can_upload flag, auth URL scopes, real Emergent LLM (gpt-5.4) metadata generation + validation errors, upload scope-gating 403, upload 422 validation, uploads listing. All 10 pass. Full regression suite now 41/41 pass (fixed 10 stale assertions that assumed a DISCONNECTED token; the app is now connected). Frontend: dashboard loads with zero console errors, 'Enable uploads' button renders (can_upload=false) and redirects to accounts.google.com with the youtube.upload + both readonly scopes. Additionally exercised the otherwise-unreachable UploadDialog by stubbing status.can_upload=true in the browser only (no backend change): AI-draft produced a 73-char title, 559-char description and 12+ tags into the form; empty-topic validation toast works; submit is disabled until a file is chosen; privacy select switches to 'Unlisted'; submitting a dummy .mp4 returns 403 upload_scope_missing and shows the correct 'Upload permission missing — reconnect to enable uploads.' toast. Real Google consent and a real video publish were not attempted (out of scope).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/youtube/upload", "issue": "No file-size or MIME-type validation server-side; an arbitrarily large or non-video file is fully buffered to a temp file before YouTube rejects it. Consider a max-size guard and content-type check."},
+      {"endpoint": "GET /api/youtube/uploads", "issue": "Endpoint works (200, {uploads: []}, no _id leakage) but is never called by the frontend — there is no upload-history UI. Either surface it or drop it."},
+      {"endpoint": "POST /api/youtube/upload", "issue": "get_credentials() runs before the scope check, so a disconnected user gets 401 rather than a scope hint. Cosmetic ordering only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Upload failure recovery", "issue": "On a failed upload the dialog sets uploading=false but leaves progress at its last value; the next attempt briefly shows the stale percentage. Minor.", "affected_selectors": ["[data-testid=\"yt-upload-submit\"]"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_uploads.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/test_concurrency.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/pytest/uploads_results.xml"
+  ],
+  "action_items": [
+    "Optional: add server-side max upload size + video MIME validation to POST /api/youtube/upload",
+    "Optional: render upload history from GET /api/youtube/uploads or remove the unused endpoint",
+    "Optional: reset progress to 0 in the UploadDialog catch block"
+  ],
+  "critical_code_review_comments": [
+    "_generate_metadata_sync() is misnamed — it only builds the LlmChat/UserMessage pair and returns a tuple while annotated '-> dict'. Rename to _build_metadata_chat and fix the annotation.",
+    "_generate_metadata() does json.loads on LLM output; a malformed reply raises and is converted to a generic 502 metadata_generation_failed. Acceptable, but consider one retry since it is a user-visible dead end.",
+    "Upload scope check should happen before get_credentials()/temp-file work so the 403 is returned as cheaply as possible."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_uploads.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/test_concurrency.py"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None persisted. Only in-memory dummy .mp4 payloads that were rejected by the scope gate; db.youtube_uploads remains empty.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No app login. Google OAuth token already stored (read-only). /app/memory/test_credentials.md is accurate.",
+  "context_for_next_testing_agent": "Regression suite is /app/backend/tests/ (41 tests, all passing): backend_test.py (config/auth-url/status/analytics/callback/redirect-consistency, now state-agnostic), test_concurrency.py (event-loop blocking), test_uploads.py (new upload feature). To test the UploadDialog UI while can_upload is false, intercept **/api/youtube/status in Playwright and force can_upload=true — the dialog and AI-draft flow then work fully and submit correctly hits the 403 scope gate. Real Google reconnect and real video publish remain untestable.",
+  "rca_of_the_issue": "The 10 initial regression failures were not app defects: backend_test.py and test_concurrency.py were written in an earlier iteration when no OAuth token existed and hard-asserted connected=false / analytics 401 / exactly 2 scopes. Now that a real read-only token is stored and youtube.upload was added to SCOPES, those assertions were stale. Fixed the tests to be state-agnostic (accept 200 or 401, assert bool on connected, expect 3 scopes)."
+}

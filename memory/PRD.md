@@ -25,9 +25,10 @@ Note: project started as blank Emergent boilerplate (no prior dashboard/mocked d
 - All blocking IO offloaded via asyncio.to_thread (fixed event-loop-blocking spinner bug).
 - Frontend: ConnectScreen, Dashboard (header, KpiPanel w/ growth deltas, ViewsChart, TopVideosTable, TrafficSources panel, range selector, refresh, CSV export, disconnect), resilient error/retry states.
 - CSV export is client-side (`/app/frontend/src/lib/csv.js`): overview+deltas, daily series, traffic sources, top videos.
-- Verified live: connect screen UI, backend endpoint states, concurrency (iteration_3, 100%). NOT yet verified end-to-end: connected dashboard render, growth deltas, traffic sources, CSV (require user's interactive Google consent).
+- Video uploads (manual): `youtube.upload` scope + reconnect flow; AI metadata (gpt-5.4 via Emergent LLM key); endpoints `/generate-metadata`, `/upload` (multipart, resumable), `/uploads`; UploadDialog UI with file picker, AI draft, privacy select, progress.
+- Verified: 41/41 automated tests pass (iteration_4). Metadata gen (real LLM), upload scope-gating, uploads listing, Enable-uploads redirect all confirmed. NOT automatable: interactive reconnect for upload scope + real video publish (need channel owner).
 
 ## Backlog
-- P0: User completes Google consent → verify connected dashboard + new features with real data.
-- P1: Persist/validate OAuth `state` (CSRF); per-video CTR/impressions.
-- P2: Multi-user accounts; geography/device breakdowns.
+- P0: User clicks "Enable uploads" (reconnect) → then a real video publish to verify end-to-end.
+- P1: Upload history UI (GET /uploads); server-side max-size/MIME guard; per-video CTR/impressions.
+- P2: Scheduled/bulk uploads; multi-user accounts; device/geography breakdowns.

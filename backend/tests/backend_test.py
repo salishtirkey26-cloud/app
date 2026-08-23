@@ -80,7 +80,11 @@ class TestYoutubeConfig:
     def test_scopes_exposed(self, config_payload):
         scopes = config_payload.get("scopes")
         assert isinstance(scopes, list)
-        assert set(scopes) == {SCOPE_YT_READONLY, SCOPE_YTA_READONLY}
+        assert set(scopes) == {
+            SCOPE_YT_READONLY,
+            SCOPE_YTA_READONLY,
+            "https://www.googleapis.com/auth/youtube.upload",
+        }
 
 
 # ---------------- GET /api/youtube/auth/url ----------------
@@ -130,27 +134,31 @@ class TestYoutubeAuthUrl:
 
 # ---------------- GET /api/youtube/status ----------------
 class TestYoutubeStatus:
-    def test_status_not_connected(self, api):
+    def test_status_shape(self, api):
         r = api.get(f"{BASE_URL}/api/youtube/status", timeout=30)
         assert r.status_code == 200
         data = r.json()
         assert data.get("credentials_configured") is True
-        assert data.get("connected") is False
+        assert isinstance(data.get("connected"), bool)
+        if data["connected"]:
+            assert isinstance(data.get("can_upload"), bool)
         assert "_id" not in data
 
 
 # ---------------- GET /api/youtube/analytics ----------------
 class TestYoutubeAnalytics:
-    def test_analytics_401_not_connected(self, api):
+    def test_analytics_state_dependent(self, api):
         r = api.get(f"{BASE_URL}/api/youtube/analytics", timeout=60)
-        assert r.status_code == 401, f"expected 401, got {r.status_code}: {r.text[:300]}"
-        assert r.json().get("detail") == "not_connected"
+        assert r.status_code in (200, 401), f"got {r.status_code}: {r.text[:300]}"
+        if r.status_code == 401:
+            assert r.json().get("detail") == "not_connected"
 
     @pytest.mark.parametrize("rng", [28, 90, 365, 7, -1])
-    def test_analytics_range_param_still_401(self, api, rng):
+    def test_analytics_range_param(self, api, rng):
         r = api.get(f"{BASE_URL}/api/youtube/analytics", params={"range": rng}, timeout=60)
-        assert r.status_code == 401
-        assert r.json().get("detail") == "not_connected"
+        assert r.status_code in (200, 401), f"got {r.status_code}: {r.text[:300]}"
+        if r.status_code == 401:
+            assert r.json().get("detail") == "not_connected"
 
     def test_analytics_invalid_range_type(self, api):
         r = api.get(f"{BASE_URL}/api/youtube/analytics", params={"range": "abc"}, timeout=60)
