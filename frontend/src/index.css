@@ -1,0 +1,80 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+    margin: 0;
+    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display { font-family: 'Manrope', sans-serif; }
+.font-mono-num { font-family: 'JetBrains Mono', monospace; font-feature-settings: "tnum"; }
+
+code {
+    font-family: 'JetBrains Mono', monospace;
+}
+
+@layer base {
+    :root {
+        --background: 240 6% 4%;
+        --foreground: 0 0% 98%;
+        --card: 240 5% 8%;
+        --card-foreground: 0 0% 98%;
+        --popover: 240 5% 8%;
+        --popover-foreground: 0 0% 98%;
+        --primary: 0 100% 50%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 240 4% 11%;
+        --secondary-foreground: 0 0% 98%;
+        --muted: 240 4% 11%;
+        --muted-foreground: 240 5% 65%;
+        --accent: 240 4% 11%;
+        --accent-foreground: 0 0% 98%;
+        --destructive: 0 84% 60%;
+        --destructive-foreground: 0 0% 98%;
+        --border: 240 4% 16%;
+        --input: 240 4% 16%;
+        --ring: 0 100% 50%;
+        --radius: 0.5rem;
+    }
+}
+
+@layer base {
+    * {
+        @apply border-border;
+    }
+    body {
+        @apply bg-background text-foreground;
+    }
+}
+
+/* Subtle noise texture to kill digital flatness */
+.noise-bg::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.tracing-glow {
+    box-shadow: 0 0 0 1px hsl(var(--border)),
+                0 0 60px -12px rgba(255, 0, 0, 0.45);
+}
+
+@keyframes fade-up {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-up { animation: fade-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+::selection { background: rgba(255, 0, 0, 0.3); color: #fff; }
+
+@layer base {
+    [data-debug-wrapper="true"] { display: contents !important; }
+}

@@ -1,0 +1,74 @@
+{
+  "theme": "dark",
+  "archetype": "ARCHETYPE 4 (SWISS) x ARCHETYPE 5 (LUXURY) - Cinematic Data Terminal",
+  "typography": {
+    "headings": "Cabinet Grotesk or Manrope (Strict, geometric). DO NOT use Inter or Space Grotesk for headings.",
+    "body": "IBM Plex Sans or standard Sans.",
+    "numbers_and_data": "JetBrains Mono or IBM Plex Mono (CRITICAL: All numbers, chart axes, and KPI values must use a monospace font for a 'financial terminal' precision)."
+  },
+  "colors": {
+    "background": "#09090B",
+    "surface": "#141417",
+    "surface_hover": "#1C1C21",
+    "border": "#27272A",
+    "primary": "#FF0000",
+    "primary_hover": "#CC0000",
+    "text_main": "#FAFAFA",
+    "text_muted": "#A1A1AA",
+    "accent_positive": "#10B981",
+    "accent_negative": "#EF4444"
+  },
+  "layouts": {
+    "dashboard_grid": "High Density Grid. Base grid grid-cols-1 lg:grid-cols-12 gap-6.",
+    "kpi_cards": "col-span-1 md:col-span-3. Use 'Grid Borders (Technical Look)' - Instead of floating cards, use a single unified panel with internal grid and border-collapse styling (border-r, border-b).",
+    "main_chart": "col-span-1 lg:col-span-8. Solid surface with 1px border. Deep contrast.",
+    "time_range_selector": "Minimalist pill-shaped toggle, no generic dropdowns.",
+    "top_videos": "col-span-1 lg:col-span-4 (or full span below chart). Dense table layout. No rounded corners on table rows."
+  },
+  "components": {
+    "buttons": "Sharp edges (rounded-md max), high-contrast. Connect YouTube CTA should be pure primary red with white text, with hover shadow-lg shadow-red-500/20.",
+    "cards": "Subtle roundness max 8px (rounded-lg). Dark surfaces with 1px border (border-white/10). No drop shadows, use inner glow/1px inner stroke.",
+    "charts": "Recharts. Area chart for views with gradient fill (red to transparent). Use strict monospace axis labels. No default grid lines—use sparse, subtle dashed lines (stroke: #27272A).",
+    "avatar": "Circular, crisp 1px ring (border-white/20).",
+    "dropdowns": "DO NOT use transparent backgrounds. Must have solid or heavy backdrop-blur backgrounds."
+  },
+  "visual_enhancers": {
+    "motion": "Hover lifts (-translate-y-1) for video rows. Smooth entrance transitions.",
+    "empty_state": "Cinematic empty state. Dark muted icon, transparent dashed border, prominent 'Connect YouTube' CTA. Use 'The Tracing Beam' glow effect around the connect container to signal action.",
+    "texture": "Add a subtle noise overlay to the background to kill the digital flatness."
+  },
+  "instructions_to_main_agent": [
+    "You must build a real OAuth flow with Google/YouTube Data API.",
+    "Render clear instructions in the UI telling the user EXACTLY what redirect URI (e.g., http://localhost:3000/api/auth/callback/google) to add in Google Cloud Console.",
+    "Create a prominent warning/info banner or input fields requesting the user's Client ID and Client Secret, or instructing them to put it in a .env file.",
+    "Use Recharts for the time-series line/area charts. Ensure tooltip styling matches the dark theme and uses monospace fonts.",
+    "Top Videos should use a dense data table layout with small thumbnails (max-w 120px) and truncated titles.",
+    "Ensure 'Connect YouTube' state vs 'Connected' state has completely distinct UI."
+  ],
+  "image_urls": {
+    "channel_avatar": {
+      "url": "https://images.unsplash.com/photo-1532123675048-773bd75df1b4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2ODl8MHwxfHNlYXJjaHw0fHxjb250ZW50JTIwY3JlYXRvciUyMHBvcnRyYWl0fGVufDB8fHx8MTc4NzUwNjA0MHww&ixlib=rb-4.1.0&q=85",
+      "description": "Avatar for the channel header in the mocked/connected preview state"
+    },
+    "video_thumbnails": [
+      {
+        "url": "https://images.unsplash.com/photo-1594503973889-c9e0df2c8210?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Nzd8MHwxfHNlYXJjaHw0fHxjaW5lbWF0aWMlMjB2bG9nJTIwdGh1bWJuYWlsfGVufDB8fHx8MTc4NzUwNjA0MHww&ixlib=rb-4.1.0&q=85",
+        "description": "Thumbnail for top video 1"
+      },
+      {
+        "url": "https://images.pexels.com/photos/2868241/pexels-photo-2868241.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Thumbnail for top video 2"
+      }
+    ]
+  },
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "Use .js files (not .tsx).",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "Use glass-morphism effects with backdrop filters (12-24px blur).",
+    "DO NOT apply universal transition (transition: all).",
+    "DO NOT center align the app container.",
+    "Never use placeholder text for images.",
+    "All interactive and key informational elements MUST include a data-testid attribute.",
+    "Always use modern button styles like pill-shaped, or sharp button with interaction animations."
+  ]
+}

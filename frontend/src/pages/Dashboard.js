@@ -1,0 +1,179 @@
+import { useEffect, useState, useCallback } from "react";
+import { Youtube, LogOut, RefreshCw, Users, Loader2 } from "lucide-react";
+import { DASHBOARD } from "@/constants/testIds";
+import { yt, fmtNum, fmtFull } from "@/lib/youtube";
+import { ConnectScreen } from "@/components/youtube/ConnectScreen";
+import { KpiPanel } from "@/components/youtube/KpiPanel";
+import { ViewsChart } from "@/components/youtube/ViewsChart";
+import { TopVideosTable } from "@/components/youtube/TopVideosTable";
+
+const RANGES = [
+  { value: 28, label: "28D" },
+  { value: 90, label: "90D" },
+  { value: 365, label: "1Y" },
+];
+
+const RangeSelector = ({ range, onChange }) => (
+  <div data-testid={DASHBOARD.rangeSelector} className="flex items-center gap-1 rounded-full border border-white/10 bg-black/30 p-1">
+    {RANGES.map((r) => (
+      <button
+        key={r.value}
+        data-testid={`${DASHBOARD.rangeOption}-${r.value}`}
+        onClick={() => onChange(r.value)}
+        className={`rounded-full px-3.5 py-1.5 font-mono-num text-xs transition-colors duration-200 ${
+          range === r.value ? "bg-white text-black" : "text-white/50 hover:text-white/80"
+        }`}
+      >
+        {r.label}
+      </button>
+    ))}
+  </div>
+);
+
+const LoadingState = () => (
+  <div data-testid={DASHBOARD.loading} className="flex min-h-[60vh] flex-col items-center justify-center gap-3 text-white/50">
+    <Loader2 className="h-6 w-6 animate-spin text-primary" />
+    <p className="font-mono-num text-sm">Loading analytics…</p>
+  </div>
+);
+
+export default function Dashboard() {
+  const [config, setConfig] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [data, setData] = useState(null);
+  const [range, setRange] = useState(28);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadData = useCallback(async (r) => {
+    const analytics = await yt.analytics(r);
+    setData(analytics);
+  }, []);
+
+  const init = useCallback(async () => {
+    setLoading(true);
+    const [cfg, st] = await Promise.all([yt.config(), yt.status()]);
+    setConfig(cfg);
+    setStatus(st);
+    if (st.connected) {
+      try {
+        await loadData(range);
+      } catch (e) {
+        if (e?.response?.status === 401) setStatus({ ...st, connected: false });
+      }
+    }
+    setLoading(false);
+  }, [loadData, range]);
+
+  useEffect(() => {
+    // clean the ?connected=1 query param after OAuth redirect
+    if (window.location.search) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const changeRange = async (r) => {
+    setRange(r);
+    setRefreshing(true);
+    try {
+      await loadData(r);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await loadData(range);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const disconnect = async () => {
+    await yt.disconnect();
+    setStatus({ ...status, connected: false });
+    setData(null);
+  };
+
+  if (loading) return <LoadingState />;
+
+  if (!status?.connected) {
+    return <ConnectScreen config={config} />;
+  }
+
+  const ch = data?.channel;
+
+  return (
+    <div data-testid={DASHBOARD.root} className="relative z-10 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      {/* Header */}
+      <header className="animate-fade-up mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
+        <div className="flex items-center gap-4">
+          <div className="relative">
+            {ch?.thumbnail ? (
+              <img
+                src={ch.thumbnail}
+                alt={ch.title}
+                className="h-12 w-12 rounded-full object-cover ring-1 ring-white/20"
+              />
+            ) : (
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/15 ring-1 ring-white/20">
+                <Youtube className="h-5 w-5 text-primary" />
+              </div>
+            )}
+          </div>
+          <div>
+            <h1 data-testid={DASHBOARD.channelName} className="font-display text-xl font-bold leading-tight text-white">
+              {ch?.title || status?.channel?.title || "Your channel"}
+            </h1>
+            <p className="mt-0.5 flex items-center gap-1.5 font-mono-num text-xs text-white/50">
+              <Users className="h-3 w-3" /> {fmtFull(ch?.subscribers ?? status?.channel?.subscribers ?? 0)} subscribers
+              {ch && <span className="text-white/25">·</span>}
+              {ch && <span>{fmtNum(ch.videoCount)} videos</span>}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <RangeSelector range={range} onChange={changeRange} />
+          <button
+            data-testid={DASHBOARD.refreshButton}
+            onClick={refresh}
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-white/10 bg-white/5 text-white/60 transition-colors duration-200 hover:bg-white/10 hover:text-white"
+            title="Refresh"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+          <button
+            data-testid={DASHBOARD.disconnectButton}
+            onClick={disconnect}
+            className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white/60 transition-colors duration-200 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Disconnect
+          </button>
+        </div>
+      </header>
+
+      {data ? (
+        <div className="space-y-6">
+          <div className="animate-fade-up" style={{ animationDelay: "0.05s" }}>
+            <KpiPanel overview={data.overview} />
+          </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="animate-fade-up lg:col-span-8" style={{ animationDelay: "0.1s" }}>
+              <ViewsChart data={data.timeseries} />
+            </div>
+            <div className="animate-fade-up lg:col-span-4" style={{ animationDelay: "0.15s" }}>
+              <TopVideosTable videos={data.topVideos} />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <LoadingState />
+      )}
+    </div>
+  );
+}
