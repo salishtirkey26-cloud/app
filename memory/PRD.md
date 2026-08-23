@@ -21,11 +21,13 @@ Note: project started as blank Emergent boilerplate (no prior dashboard/mocked d
 
 ## Implemented (2026-06)
 - OAuth: `/api/youtube/config`, `/status`, `/auth/url`, `/callback`, `/disconnect`.
-- Analytics: `/api/youtube/analytics?range=` → channel, overview, timeseries, topVideos.
-- Frontend: ConnectScreen (with exact redirect URI + setup steps), Dashboard (header, KpiPanel, ViewsChart, TopVideosTable, range selector, refresh, disconnect).
-- Verified: connect screen UI, backend endpoint status codes. NOT yet verified end-to-end (needs user's live Google credentials + consent).
+- Analytics: `/api/youtube/analytics?range=` → channel, overview (+ growth deltas vs previous equal period), timeseries, topVideos, trafficSources.
+- All blocking IO offloaded via asyncio.to_thread (fixed event-loop-blocking spinner bug).
+- Frontend: ConnectScreen, Dashboard (header, KpiPanel w/ growth deltas, ViewsChart, TopVideosTable, TrafficSources panel, range selector, refresh, CSV export, disconnect), resilient error/retry states.
+- CSV export is client-side (`/app/frontend/src/lib/csv.js`): overview+deltas, daily series, traffic sources, top videos.
+- Verified live: connect screen UI, backend endpoint states, concurrency (iteration_3, 100%). NOT yet verified end-to-end: connected dashboard render, growth deltas, traffic sources, CSV (require user's interactive Google consent).
 
 ## Backlog
-- P0: Add user's GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET to backend/.env, then verify connected flow.
-- P1: Historical snapshot storage for growth deltas; per-video CTR/impressions.
-- P2: Multi-user accounts; CSV export; traffic-source breakdown.
+- P0: User completes Google consent → verify connected dashboard + new features with real data.
+- P1: Persist/validate OAuth `state` (CSRF); per-video CTR/impressions.
+- P2: Multi-user accounts; geography/device breakdowns.

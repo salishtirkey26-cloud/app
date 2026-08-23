@@ -1,11 +1,13 @@
 import { useEffect, useState, useCallback } from "react";
-import { Youtube, LogOut, RefreshCw, Users, Loader2, AlertTriangle } from "lucide-react";
+import { Youtube, LogOut, RefreshCw, Users, Loader2, AlertTriangle, Download } from "lucide-react";
 import { DASHBOARD } from "@/constants/testIds";
 import { yt, fmtNum, fmtFull } from "@/lib/youtube";
+import { exportAnalyticsCsv } from "@/lib/csv";
 import { ConnectScreen } from "@/components/youtube/ConnectScreen";
 import { KpiPanel } from "@/components/youtube/KpiPanel";
 import { ViewsChart } from "@/components/youtube/ViewsChart";
 import { TopVideosTable } from "@/components/youtube/TopVideosTable";
+import { TrafficSources } from "@/components/youtube/TrafficSources";
 
 const RANGES = [
   { value: 28, label: "28D" },
@@ -178,6 +180,15 @@ export default function Dashboard() {
         <div className="flex items-center gap-2">
           <RangeSelector range={range} onChange={changeRange} />
           <button
+            data-testid={DASHBOARD.exportButton}
+            onClick={() => data && exportAnalyticsCsv(data)}
+            disabled={!data}
+            className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white/60 transition-colors duration-200 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            title="Export CSV"
+          >
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+          <button
             data-testid={DASHBOARD.refreshButton}
             onClick={refresh}
             className="flex h-9 w-9 items-center justify-center rounded-md border border-white/10 bg-white/5 text-white/60 transition-colors duration-200 hover:bg-white/10 hover:text-white"
@@ -206,6 +217,9 @@ export default function Dashboard() {
             </div>
             <div className="animate-fade-up lg:col-span-4" style={{ animationDelay: "0.15s" }}>
               <TopVideosTable videos={data.topVideos} />
+            </div>
+            <div className="animate-fade-up lg:col-span-12" style={{ animationDelay: "0.2s" }}>
+              <TrafficSources sources={data.trafficSources} />
             </div>
           </div>
         </div>

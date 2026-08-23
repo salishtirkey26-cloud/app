@@ -18,5 +18,8 @@ export const DASHBOARD = {
   metricToggle: "yt-metric-toggle",
   topVideosTable: "yt-top-videos-table",
   topVideoRow: "yt-top-video-row",
+  trafficSources: "yt-traffic-sources",
+  trafficRow: "yt-traffic-row",
+  exportButton: "yt-export-button",
   loading: "yt-loading",
 };

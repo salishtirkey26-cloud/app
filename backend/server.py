@@ -42,6 +42,30 @@ SCOPES = [
 ]
 TOKEN_DOC_ID = "singleton"  # single-user app
 
+TRAFFIC_LABELS = {
+    "YT_SEARCH": "YouTube search",
+    "RELATED_VIDEO": "Suggested videos",
+    "EXTERNAL_URL": "External",
+    "NO_LINK_OTHER": "Direct / unknown",
+    "NO_LINK_EMBEDDED": "Embedded players",
+    "SUBSCRIBER": "Browse / feed",
+    "YT_CHANNEL": "Channel pages",
+    "PLAYLIST": "Playlists",
+    "YT_PLAYLIST_PAGE": "Playlist pages",
+    "NOTIFICATION": "Notifications",
+    "ADVERTISING": "Advertising",
+    "PROMOTED": "Promoted",
+    "YT_OTHER_PAGE": "Other YouTube",
+    "SHORTS": "Shorts feed",
+    "HASHTAGS": "Hashtags",
+    "END_SCREEN": "End screens",
+    "ANNOTATION": "Cards & end screens",
+    "SOUND_PAGE": "Sound page",
+    "IMMERSIVE": "Shorts (immersive)",
+    "CAMPAIGN_CARD": "Campaign cards",
+    "LIVE_REDIRECT": "Live redirects",
+}
+
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -216,12 +240,59 @@ def _fetch_analytics_sync(creds: Credentials, range: int):
             "likes": int(r[4]),
         })
 
+    # Previous equal-length period (immediately preceding) for growth deltas
+    prev_end = start - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=range)
+    prev = yta.reports().query(
+        ids="channel==MINE",
+        startDate=_fmt(prev_start),
+        endDate=_fmt(prev_end),
+        metrics="views,estimatedMinutesWatched,subscribersGained,subscribersLost,averageViewDuration",
+    ).execute()
+    p_row = prev.get("rows", [[0, 0, 0, 0, 0]])[0]
+    prev_net = int(p_row[2]) - int(p_row[3])
+
+    def _delta(cur, prv):
+        if prv == 0:
+            return None
+        return round((cur - prv) / abs(prv) * 100, 1)
+
+    overview["deltas"] = {
+        "views": _delta(overview["views"], int(p_row[0])),
+        "watchTimeMinutes": _delta(overview["watchTimeMinutes"], int(p_row[1])),
+        "netSubscribers": _delta(overview["netSubscribers"], prev_net),
+        "avgViewDurationSeconds": _delta(overview["avgViewDurationSeconds"], int(p_row[4])),
+    }
+
+    # Traffic sources breakdown
+    traffic = yta.reports().query(
+        ids="channel==MINE",
+        startDate=_fmt(start),
+        endDate=_fmt(end),
+        metrics="views",
+        dimensions="insightTrafficSourceType",
+        sort="-views",
+    ).execute()
+    traffic_rows = traffic.get("rows", [])
+    traffic_total = sum(int(r[1]) for r in traffic_rows) or 1
+    traffic_sources = []
+    for r in traffic_rows:
+        code = r[0]
+        views = int(r[1])
+        traffic_sources.append({
+            "source": code,
+            "label": TRAFFIC_LABELS.get(code, code.replace("_", " ").title()),
+            "views": views,
+            "pct": round(views / traffic_total * 100, 1),
+        })
+
     return {
         "range": range,
         "channel": channel,
         "overview": overview,
         "timeseries": timeseries,
         "topVideos": top_videos,
+        "trafficSources": traffic_sources,
     }
 
 
