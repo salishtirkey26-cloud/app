@@ -19,6 +19,7 @@ export const yt = {
         onUploadProgress: onProgress,
       })
       .then((r) => r.data),
+  uploads: () => axios.get(`${API}/youtube/uploads`).then((r) => r.data),
 };
 
 export const fmtNum = (n) => {

@@ -9,6 +9,7 @@ import { ViewsChart } from "@/components/youtube/ViewsChart";
 import { TopVideosTable } from "@/components/youtube/TopVideosTable";
 import { TrafficSources } from "@/components/youtube/TrafficSources";
 import { UploadDialog } from "@/components/youtube/UploadDialog";
+import { UploadHistory } from "@/components/youtube/UploadHistory";
 
 const RANGES = [
   { value: 28, label: "28D" },
@@ -68,8 +69,16 @@ export default function Dashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploads, setUploads] = useState([]);
 
   const canUpload = status?.can_upload;
+
+  const loadUploads = useCallback(async () => {
+    try {
+      const res = await yt.uploads();
+      setUploads(res.uploads || []);
+    } catch (e) { /* non-blocking */ }
+  }, []);
 
   const enableUploads = async () => {
     const { url } = await yt.authUrl();
@@ -89,6 +98,7 @@ export default function Dashboard() {
       setConfig(cfg);
       setStatus(st);
       if (st.connected) {
+        loadUploads();
         try {
           await loadData(range);
         } catch (e) {
@@ -104,7 +114,7 @@ export default function Dashboard() {
     } finally {
       setLoading(false);
     }
-  }, [loadData, range]);
+  }, [loadData, range, loadUploads]);
 
   useEffect(() => {
     // clean the ?connected=1 query param after OAuth redirect
@@ -248,6 +258,11 @@ export default function Dashboard() {
             <div className="animate-fade-up lg:col-span-12" style={{ animationDelay: "0.2s" }}>
               <TrafficSources sources={data.trafficSources} />
             </div>
+            {uploads.length > 0 && (
+              <div className="animate-fade-up lg:col-span-12" style={{ animationDelay: "0.25s" }}>
+                <UploadHistory uploads={uploads} />
+              </div>
+            )}
           </div>
         </div>
       ) : error ? (
@@ -256,7 +271,7 @@ export default function Dashboard() {
         <LoadingState />
       )}
 
-      <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} onUploaded={refresh} />
+      <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} onUploaded={() => { refresh(); loadUploads(); }} />
     </div>
   );
 }

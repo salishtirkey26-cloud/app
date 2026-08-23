@@ -327,6 +327,12 @@ def _upload_video_sync(creds: Credentials, path: str, title: str, description: s
     return response
 
 
+def _set_thumbnail_sync(creds: Credentials, video_id: str, path: str):
+    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    media = MediaFileUpload(path)
+    yt.thumbnails().set(videoId=video_id, media_body=media).execute()
+
+
 def _build_metadata_chat(topic: str):
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     chat = LlmChat(
@@ -491,18 +497,20 @@ async def youtube_upload(
     description: str = Form(""),
     tags: str = Form(""),
     privacyStatus: str = Form("private"),
+    thumbnail: UploadFile = File(None),
 ):
+    if file.content_type and not file.content_type.startswith("video/"):
+        raise HTTPException(status_code=400, detail="invalid_file_type")
     creds = await get_credentials()
     doc = await load_token()
     if UPLOAD_SCOPE not in (doc.get("scope") or ""):
         raise HTTPException(status_code=403, detail="upload_scope_missing")
-    if file.content_type and not file.content_type.startswith("video/"):
-        raise HTTPException(status_code=400, detail="invalid_file_type")
     if privacyStatus not in ("public", "unlisted", "private"):
         privacyStatus = "private"
 
     suffix = os.path.splitext(file.filename or "")[1] or ".mp4"
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    thumb_tmp = None
     try:
         while True:
             chunk = await file.read(1024 * 1024)
@@ -519,17 +527,36 @@ async def youtube_upload(
         except HttpError as e:
             logger.error(f"YouTube upload error: {e}")
             raise HTTPException(status_code=502, detail="upload_failed")
-    finally:
-        try:
-            os.unlink(tmp.name)
-        except OSError:
-            pass
 
-    video_id = resp.get("id")
+        video_id = resp.get("id")
+
+        # Optional custom thumbnail (requires a verified channel)
+        thumbnail_status = None
+        if thumbnail is not None and (thumbnail.content_type or "").startswith("image/"):
+            thumbnail_status = "failed"
+            t_suffix = os.path.splitext(thumbnail.filename or "")[1] or ".jpg"
+            thumb_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=t_suffix)
+            thumb_tmp.write(await thumbnail.read())
+            thumb_tmp.close()
+            try:
+                await asyncio.to_thread(_set_thumbnail_sync, creds, video_id, thumb_tmp.name)
+                thumbnail_status = "set"
+            except Exception as e:
+                logger.warning(f"Thumbnail set failed (channel may be unverified): {e}")
+    finally:
+        for p in (tmp.name, thumb_tmp.name if thumb_tmp else None):
+            if p:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
     record = {
         "video_id": video_id,
         "title": title[:100],
         "privacy": privacyStatus,
+        "thumbnail_url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+        "thumbnail_status": thumbnail_status,
         "url": f"https://youtu.be/{video_id}",
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
         "created_at": datetime.now(timezone.utc).isoformat(),

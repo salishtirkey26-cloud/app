@@ -1,0 +1,43 @@
+{
+  "summary": "Tested custom-thumbnail upload support + Upload History panel. Backend: 47 pytest tests across tests/ (added tests/test_thumbnail.py) — 46 passed, 1 failed (invalid_file_type unreachable behind the scope gate). Confirmed POST /api/youtube/upload still 403 upload_scope_missing with and without the optional 'thumbnail' multipart part (no 422/500), empty thumbnail part handled, GET /api/youtube/uploads 200 with clean array (no _id), metadata generation + status + auth/url scopes regression pass. Frontend: real dashboard (can_upload=false) shows 'Enable uploads', no Upload/history panel, zero console errors. With route stubs (can_upload=true + 2 uploads): header shows 'Upload', 'Your uploads' panel renders 2 rows with title/date/privacy badge and each row is an <a href> to the video URL (target=_blank); dialog opens with 'Custom thumbnail (optional)' zone + hidden file input (accept=image/*), preview renders after pick; submitted FormData verified to contain file+title+privacyStatus+thumbnail parts; thumbnail_status='failed' response surfaces the warning toast ('Video is up, but the custom thumbnail needs a verified channel') alongside the success state. No console errors in any flow.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/youtube/upload", "issue": "Validation ordering: the upload-scope check runs before content-type validation, so a non-video file returns 403 upload_scope_missing instead of the documented 400 invalid_file_type. Cheap request validation should run first (test_thumbnail.py::test_non_video_file_returns_invalid_file_type fails for this reason)."},
+      {"endpoint": "POST /api/youtube/upload", "issue": "Thumbnail step only catches HttpError. Any other exception from _set_thumbnail_sync (network/SSL/ValueError) propagates as 500 AFTER the video is published, so the youtube_uploads record is never inserted and the published video is missing from Upload History. Catch Exception and keep thumbnail_status='failed'."},
+      {"endpoint": "POST /api/youtube/upload", "issue": "A thumbnail with a non-image content_type is silently ignored (thumbnail_status stays null) with no user feedback; consider returning a 400 or a distinct status so the UI can explain it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard (connected, with uploads)", "issues": ["'Your uploads' panel sits at the very bottom of the page below Traffic sources, well below the fold at 1920x1080 — after an upload the newly added history item is not visible without scrolling; consider scrolling it into view or placing it higher."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_thumbnail.py",
+    "/app/backend/tests/test_uploads.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/test_concurrency.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Move the file content-type check above the upload-scope check in youtube_upload() so non-video files return 400 invalid_file_type regardless of token scope.",
+    "Broaden the thumbnail exception handling to Exception so a thumbnail failure can never lose the upload record / return 500 after a successful publish.",
+    "Optional UX: scroll/anchor the 'Your uploads' panel into view after a successful upload."
+  ],
+  "critical_code_review_comments": [
+    "youtube_upload(): validation order — scope gate before content-type gate contradicts the documented 400 invalid_file_type behaviour.",
+    "youtube_upload(): thumbnail block catches only HttpError; a generic exception after publish results in 500 and a lost DB record (video published but not listed).",
+    "GET /youtube/uploads has no pagination beyond a hard-coded length=50; acceptable now, but expose a limit param if history grows."
+  ],
+  "updated_files": ["/app/backend/tests/test_thumbnail.py"],
+  "success_rate": {"backend": "98% (46/47)", "frontend": "100%"},
+  "seed_data_creation": "None persisted — all upload attempts were rejected by the scope gate; Playwright route stubs used for can_upload=true and sample uploads.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "No app login; real read-only OAuth token already stored. Interactive Google consent and real publish remain out of scope.",
+  "context_for_next_testing_agent": "Backend suite is /app/backend/tests/ (backend_test.py, test_concurrency.py, test_uploads.py, test_thumbnail.py = 47 tests). Only known failure is test_thumbnail.py::test_non_video_file_returns_invalid_file_type, which will pass once the content-type check is moved before the scope check (or once an upload-scoped token is stored). Frontend upload/history flows must be exercised with Playwright route stubs on **/api/youtube/status (can_upload=true) and **/api/youtube/uploads; when asserting the history row link, read href on the row element itself (the row IS the <a>). Use post_data_buffer (not post_data) when inspecting the multipart upload body — binary content breaks utf-8 decode.",
+  "rca_of_the_issue": "invalid_file_type 400 is currently unreachable because the token-scope guard (403) executes first in youtube_upload(); the behaviour described in the review request will only hold after the read-only token is replaced or the checks are reordered."
+}

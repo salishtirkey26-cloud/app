@@ -7,7 +7,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  UploadCloud, Sparkles, Loader2, FileVideo, X, CheckCircle2, ExternalLink,
+  UploadCloud, Sparkles, Loader2, FileVideo, X, CheckCircle2, ExternalLink, Image as ImageIcon,
 } from "lucide-react";
 import { DASHBOARD } from "@/constants/testIds";
 import { yt } from "@/lib/youtube";
@@ -20,6 +20,8 @@ const PRIVACY = [
 
 export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
   const [file, setFile] = useState(null);
+  const [thumb, setThumb] = useState(null);
+  const [thumbPreview, setThumbPreview] = useState(null);
   const [topic, setTopic] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -30,10 +32,12 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
   const [progress, setProgress] = useState(0);
   const [done, setDone] = useState(null);
   const inputRef = useRef(null);
+  const thumbRef = useRef(null);
 
   const reset = () => {
-    setFile(null); setTopic(""); setTitle(""); setDescription(""); setTags("");
-    setPrivacy("private"); setProgress(0); setDone(null); setUploading(false); setGenerating(false);
+    setFile(null); setThumb(null); setThumbPreview(null); setTopic(""); setTitle("");
+    setDescription(""); setTags(""); setPrivacy("private"); setProgress(0);
+    setDone(null); setUploading(false); setGenerating(false);
   };
 
   const close = (v) => {
@@ -50,6 +54,16 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
     }
     setFile(f);
     if (!topic) setTopic(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "));
+  };
+
+  const pickThumb = (f) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/")) {
+      toast.error("Thumbnail must be an image (JPG/PNG).");
+      return;
+    }
+    setThumb(f);
+    setThumbPreview(URL.createObjectURL(f));
   };
 
   const generate = async () => {
@@ -82,12 +96,16 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
     fd.append("description", description);
     fd.append("tags", tags);
     fd.append("privacyStatus", privacy);
+    if (thumb) fd.append("thumbnail", thumb);
     try {
       const res = await yt.upload(fd, (e) => {
         if (e.total) setProgress(Math.round((e.loaded / e.total) * 100));
       });
       setDone(res);
       toast.success("Video uploaded to YouTube!");
+      if (thumb && res.thumbnail_status === "failed") {
+        toast.warning("Video is up, but the custom thumbnail needs a verified channel.");
+      }
       onUploaded?.();
     } catch (e) {
       const detail = e?.response?.data?.detail;
@@ -241,6 +259,38 @@ export const UploadDialog = ({ open, onOpenChange, onUploaded }) => {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            {/* Thumbnail (optional) */}
+            <div className="space-y-1.5">
+              <label className="text-xs uppercase tracking-wider text-white/40">Custom thumbnail (optional)</label>
+              <div
+                onClick={() => !uploading && thumbRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => { e.preventDefault(); pickThumb(e.dataTransfer.files?.[0]); }}
+                data-testid={DASHBOARD.uploadThumbZone}
+                className="flex cursor-pointer items-center gap-3 rounded-md border border-dashed border-white/20 bg-black/30 px-3 py-2.5 transition-colors hover:border-primary/50"
+              >
+                <input
+                  ref={thumbRef} type="file" accept="image/*" className="hidden"
+                  data-testid={DASHBOARD.uploadThumbInput}
+                  onChange={(e) => pickThumb(e.target.files?.[0])}
+                />
+                {thumbPreview ? (
+                  <>
+                    <img src={thumbPreview} alt="thumbnail" className="h-10 w-[72px] rounded object-cover" />
+                    <span className="flex-1 truncate text-sm text-white/70">{thumb?.name}</span>
+                    {!uploading && (
+                      <X className="h-4 w-4 text-white/40 hover:text-white" onClick={(e) => { e.stopPropagation(); setThumb(null); setThumbPreview(null); }} />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon className="h-4 w-4 text-white/40" />
+                    <span className="text-sm text-white/50">Click to add a JPG/PNG (needs a verified channel)</span>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Progress */}
